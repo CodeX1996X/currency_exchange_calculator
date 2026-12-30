@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live Converter</title>
+<style>
+:root{--bg:#10171d;--card:#1d2831;--on:#27414a;--ink:#eef4f2;--mute:#94a8a8;--acc:#19c2a0;color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif;display:flex;flex-direction:column;max-width:520px;margin:auto}
+button,input{font:inherit;color:inherit;background:var(--card);border:0;border-radius:10px;padding:10px}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--acc)}
+nav{display:flex;gap:4px;padding:8px}
+nav button{flex:1;padding:8px 2px;font-size:13px}
+nav .sel,#keys .op,.add{background:var(--acc);color:#06201a}
+#list{flex:1;overflow:auto;padding:0 8px}
+.row{display:flex;justify-content:space-between;gap:8px;background:var(--card);border-radius:14px;padding:12px;margin-bottom:8px;cursor:pointer}
+.row.base{background:var(--on);outline:2px solid var(--acc)}
+.row small{display:block;color:var(--mute);font-size:12px}
+.r{text-align:right;min-width:0;word-break:break-all}
+.r b{font-size:22px}
+.x{background:none;color:var(--mute);padding:0 4px}
+.add{width:100%;margin-bottom:8px}
+#keys{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:8px}
+#keys button{font-size:20px;padding:8px}
+#status{font-size:12px;color:var(--mute);text-align:center;padding:4px 8px 8px}
+dialog{background:var(--bg);color:var(--ink);border:1px solid var(--on);border-radius:14px;width:min(92vw,420px);padding:12px}
+dialog input{width:100%;margin-bottom:8px}
+#found{max-height:45vh;overflow:auto}
+#found button{display:block;width:100%;text-align:left;margin-bottom:4px}
+</style></head><body>
+<nav id="tabs"></nav>
+<div id="list"></div>
+<div id="keys"></div>
+<div id="status" role="status">Loading rates…</div>
+<dialog id="dlg"><input id="q" placeholder="Search name or code" aria-label="Search"><div id="found"></div><button id="close">Close</button></dialog>
+<script>
+const $=id=>document.getElementById(id);
+const TABS=['Currency','Crypto','Forex','Metals','Stocks'];
+const COINS={btc:'bitcoin',eth:'ethereum',usdt:'tether',bnb:'binancecoin',sol:'solana',xrp:'ripple',usdc:'usd-coin',ada:'cardano',doge:'dogecoin',trx:'tron',ton:'the-open-network',dot:'polkadot',ltc:'litecoin',bch:'bitcoin-cash',link:'chainlink',avax:'avalanche-2',shib:'shiba-inu',xlm:'stellar',uni:'uniswap',xmr:'monero'};
+const METALS={xau:'Gold (troy ounce)',xag:'Silver (troy ounce)',xpt:'Platinum (troy ounce)',xpd:'Palladium (troy ounce)'};
+let S={lists:{Currency:['php','aud','jpy','usd','eur'],Crypto:['btc','eth','bnb','sol','usdt'],Forex:['eurusd','gbpusd','usdjpy','usdphp','audusd'],Metals:['xau','xag','xpt','xpd'],Stocks:[]},stocks:{},key:'',base:'php',rates:{},names:{},live:{},when:''};
+try{Object.assign(S,JSON.parse(localStorage.getItem('conv')||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem('conv',JSON.stringify(S))}catch(e){}};
+let tab='Currency',expr='1';
+
+// USD value of one unit
+const val=c=>S.stocks[c]?S.stocks[c].price:S.live[c]||(c==='usd'?1:S.rates[c]?1/S.rates[c]:0);
+const fmt=n=>isFinite(n)?n.toLocaleString('en-US',n&&Math.abs(n)<1?{maximumSignificantDigits:6}:{maximumFractionDigits:2}):'—';
+const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const amount=()=>{try{const v=Function('return '+expr.replace(/[^0-9.+\-*\/]/g,'').replace(/[+\-*\/.]+$/,''))();return +v||0}catch(e){return 0}};
+const name=c=>METALS[c]||(S.stocks[c]?'Stock, $'+fmt(S.stocks[c].price)+' USD':S.names[c]||'');
+const code=c=>c.replace('$','').toUpperCase();
+
+function draw(){
+  $('tabs').innerHTML=TABS.map(t=>`<button data-tab="${t}" class="${t===tab?'sel':''}">${t}</button>`).join('');
+  let ids=S.lists[tab];
+  if(tab!=='Forex'&&!ids.includes(S.base))ids=[S.base,...ids];
+  $('list').innerHTML=ids.map(c=>{
+    let left,right;
+    if(tab==='Forex'){
+      const a=c.slice(0,3),b=c.slice(3),p=val(a)/val(b);
+      left=`<b>${code(a)}/${code(b)}</b><small>${esc(S.names[a]||'')}</small>`;
+      right=`<b>${fmt(p)}</b><small>${fmt(amount())} ${code(a)} = ${fmt(amount()*p)} ${code(b)}</small>`;
+    }else{
+      const isBase=c===S.base;
+      left=`<b>${esc(code(c))}</b><small>${esc(name(c))}</small>`;
+      right=isBase?`<b>${esc(expr||'0')}</b><small>You are converting this</small>`
+        :`<b>${fmt(amount()*val(S.base)/val(c))}</b><small>1 ${esc(code(S.base))} = ${fmt(val(S.base)/val(c))} ${esc(code(c))}</small>`;
+    }
+    return `<div class="row ${tab!=='Forex'&&c===S.base?'base':''}" data-id="${esc(c)}"><div>${left}</div><div class="r">${right}</div><button class="x" data-del="${esc(c)}" aria-label="Remove">✕</button></div>`;
+  }).join('')+`<button class="add" data-add>Add to ${tab}</button>`+(tab==='Stocks'?`<button class="add" data-key>${S.key?'Change':'Set'} free Finnhub key for live stocks</button>`:'');
+}
+
+async function json(url){const r=await fetch(url,{cache:'no-store'});if(!r.ok)throw Error(r.status);return r.json()}
+async function daily(path){
+  try{return await json('https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/'+path)}
+  catch(e){return json('https://latest.currency-api.pages.dev/v1/'+path)}
+}
+async function quote(sym){
+  const q=await json(`https://finnhub.io/api/v1/quote?symbol=${encodeURIComponent(sym)}&token=${encodeURIComponent(S.key)}`);
+  if(!q.c)throw Error('none');return q.c;
+}
+async function refresh(){
+  const notes=[];
+  try{
+    const d=await daily('currencies/usd.json');S.rates=d.usd;S.when=d.date;
+    S.names=Object.fromEntries(Object.entries(await daily('currencies.json')));
+  }catch(e){notes.push('Offline, showing saved rates')}
+  try{
+    const p=await json('https://api.coingecko.com/api/v3/simple/price?vs_currencies=usd&ids='+Object.values(COINS).join());
+    for(const[c,id]of Object.entries(COINS))if(p[id])S.live[c]=p[id].usd;
+  }catch(e){S.live={};notes.push('crypto is on daily rates')}
+  if(S.key)for(const k in S.stocks)try{S.stocks[k].price=await quote(k.slice(1))}catch(e){notes.push(code(k)+' not updated')}
+  save();draw();
+  $('status').textContent=(notes.join('; ')||'Updated '+new Date().toLocaleTimeString())+(S.when?`. Daily rates dated ${S.when}`:'')+'. Tap here to refresh.';
+}
+
+async function addStock(){
+  const s=(prompt('Stock ticker, e.g. AAPL')||'').trim().toUpperCase();if(!s)return;
+  let price;
+  if(S.key)try{price=await quote(s)}catch(e){}
+  if(!price)price=parseFloat(prompt(`Enter the price of ${s} in USD`));
+  if(!(price>0))return;
+  const k='$'+s.toLowerCase();S.stocks[k]={price};
+  if(!S.lists.Stocks.includes(k))S.lists.Stocks.push(k);
+  save();draw();
+}
+const fiat=new Set((Intl.supportedValuesOf?Intl.supportedValuesOf('currency'):['USD','PHP','EUR','JPY','GBP','AUD','CAD','CHF','CNY','HKD','SGD','KRW','INR','AED','SAR']).map(c=>c.toLowerCase()));
+function search(){
+  const q=$('q').value.trim().toLowerCase();
+  if(tab==='Forex'){
+    const p=q.replace(/[^a-z]/g,'');
+    $('found').innerHTML=p.length===6&&val(p.slice(0,3))&&val(p.slice(3))?`<button data-pick="${p}">Add ${code(p)}</button>`:'Type a pair of 6 letters, e.g. EURJPY';
+    return;
+  }
+  const ok=c=>tab==='Currency'?fiat.has(c):tab==='Metals'?c in METALS:!fiat.has(c)&&!(c in METALS);
+  $('found').innerHTML=Object.keys(S.rates).filter(c=>ok(c)&&(c+' '+name(c)).toLowerCase().includes(q)).slice(0,60)
+    .map(c=>`<button data-pick="${esc(c)}">${esc(code(c))} ${esc(name(c))}</button>`).join('')||'No match. Check your connection or try another word.';
+}
+
+document.addEventListener('click',e=>{
+  const t=e.target.closest('button,.row,#status');if(!t)return;
+  const d=t.dataset;
+  if(d.tab){tab=d.tab}
+  else if(d.del){
+    S.lists[tab]=S.lists[tab].filter(c=>c!==d.del);
+    if(tab==='Stocks'){delete S.stocks[d.del];if(S.base===d.del)S.base='usd'}
+  }
+  else if('add'in d){if(tab==='Stocks')return addStock();$('q').value='';search();return $('dlg').showModal()}
+  else if('key'in d){const k=prompt('Paste your key from finnhub.io',S.key);if(k===null)return;S.key=k.trim();save();return refresh()}
+  else if(d.pick){if(!S.lists[tab].includes(d.pick))S.lists[tab].push(d.pick);$('dlg').close()}
+  else if(d.id){if(tab!=='Forex'){S.base=d.id;expr='1'}}
+  else if(d.k){
+    const k=d.k;
+    if(k==='C')expr='';
+    else if(k==='⌫')expr=expr.slice(0,-1);
+    else if(k==='=')expr=String(+amount().toFixed(8));
+    else if(expr.length<18)expr+=k;
+  }
+  else if(t.id==='close')return $('dlg').close();
+  else if(t.id==='status')return refresh();
+  else return;
+  save();draw();
+});
+$('q').oninput=search;
+$('keys').innerHTML=['7','8','9','/','4','5','6','*','1','2','3','-','.','0','⌫','+','C','='].map(k=>`<button data-k="${k}" class="${'/*-+='.includes(k)?'op':''}" ${k==='C'||k==='='?'style="grid-column:span 2"':''}>${{'/':'÷','*':'×','-':'−'}[k]||k}</button>`).join('');
+draw();refresh();
+setInterval(refresh,120000);
+</script></body></html>
